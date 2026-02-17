@@ -21,22 +21,20 @@ export default function PurchaseFormPage() {
     const { user } = useAuth()
     const isEditing = !!id
 
+    // State simplified - No payments here
     const [supplierId, setSupplierId] = useState<string>('')
     const [invoiceNumber, setInvoiceNumber] = useState('')
     const [purchaseDate, setPurchaseDate] = useState(new Date().toISOString().split('T')[0])
-    const [isCredit, setIsCredit] = useState(false)
-    const [initialPayment, setInitialPayment] = useState<number>(0)
-    const [newAbono, setNewAbono] = useState<number>(0)
     const [notes, setNotes] = useState('')
     const [items, setItems] = useState<PurchaseItemForm[]>([])
-    const [originalItems, setOriginalItems] = useState<PurchaseItemForm[]>([]) // To track stock changes
+    const [originalItems, setOriginalItems] = useState<PurchaseItemForm[]>([])
     const [searchTerm, setSearchTerm] = useState('')
     const [selectedGroup, setSelectedGroup] = useState<any>(null)
     const [tempQtys, setTempQtys] = useState<{ [variantId: string]: number }>({})
     const [error, setError] = useState<string | null>(null)
     const [showDeleteConfirm, setShowDeleteConfirm] = useState(false)
 
-    // Fetch purchase for editing
+    // Fetch purchase
     const { isLoading: isLoadingPurchase } = useQuery({
         queryKey: ['purchase', id],
         queryFn: async () => {
@@ -51,8 +49,7 @@ export default function PurchaseFormPage() {
                             id, size, color, sku, cost, price, stock,
                             product:products(id, name)
                         )
-                    ),
-                    payments:purchase_payments(amount)
+                    )
                 `)
                 .eq('id', id)
                 .single()
@@ -62,11 +59,6 @@ export default function PurchaseFormPage() {
             setSupplierId(data.supplier_id || '')
             setInvoiceNumber(data.invoice_number || '')
             setPurchaseDate(data.purchase_date)
-            setIsCredit(data.is_credit || false)
-
-            // SUM accurate history for the initialPayment
-            const totalPaidInHistory = (data.payments || []).reduce((sum: number, p: any) => sum + (p.amount || 0), 0)
-            setInitialPayment(totalPaidInHistory)
             setNotes(data.notes || '')
 
             const loadedItems = data.items.map((item: any) => ({
@@ -77,12 +69,13 @@ export default function PurchaseFormPage() {
                 variant: item.variant
             }))
             setItems(loadedItems)
-            setOriginalItems(JSON.parse(JSON.stringify(loadedItems))) // Deep clone for comparison
-
+            setOriginalItems(JSON.parse(JSON.stringify(loadedItems)))
             return data
         },
         enabled: isEditing,
     })
+
+    // ... (Suppliers and Variants queries remain the same) ...
 
     // Fetch suppliers
     const { data: suppliers = [] } = useQuery({
@@ -134,6 +127,7 @@ export default function PurchaseFormPage() {
         acc[key].variants.push(v)
         return acc
     }, {}))
+
 
     // Calculate total
     const total = items.reduce((sum, item) => sum + item.quantity * item.unit_cost, 0)
@@ -211,16 +205,24 @@ export default function PurchaseFormPage() {
                             updated_at: new Date().toISOString(),
                         })
                         .eq('id', item.product_variant_id)
+
+                    // Revert inventory movement
+                    await supabase.from('inventory_movements').insert({
+                        product_variant_id: item.product_variant_id,
+                        movement_type: 'ajuste', // Or specific type for reversal
+                        quantity: -item.quantity,
+                        reference_id: id,
+                        reference_type: 'purchase_deletion',
+                        notes: 'Eliminación de compra',
+                        created_by: user?.id,
+                    })
                 }
             }
 
-            // 2. Delete payments (foreign key will handle it if cascade, but let's be safe)
-            await supabase.from('purchase_payments').delete().eq('purchase_id', id)
-
-            // 3. Delete purchase items
+            // 2. Delete purchase items (cascade should handle it, but explicit is safer logic)
             await supabase.from('purchase_items').delete().eq('purchase_id', id)
 
-            // 4. Delete purchase
+            // 3. Delete purchase
             const { error } = await supabase.from('purchases').delete().eq('id', id)
             if (error) throw error
         },
@@ -235,46 +237,26 @@ export default function PurchaseFormPage() {
         },
     })
 
-    // Save mutation
+    // Save mutation - SIMPLIFIED: No payments, just debt
     const saveMutation = useMutation({
         mutationFn: async () => {
             if (!isSupabaseConfigured()) throw new Error('Supabase no configurado')
             if (items.length === 0) throw new Error('Agrega al menos un producto')
 
+            const invalidItem = items.find(item => item.quantity < 1)
+            if (invalidItem) {
+                throw new Error('Todas las cantidades deben ser al menos 1')
+            }
+
             const finalInvoiceNumber = invoiceNumber || `COMP-${new Date().toISOString().replace(/[-:T]/g, '').slice(0, 12)}`
-            const finalPaidAmount = initialPayment + newAbono
-            const finalStatus = isCredit ? (finalPaidAmount >= total ? 'pagada' : 'pendiente') : 'pagada'
-            const paidAmount = isCredit ? finalPaidAmount : total
+
+            // NOTE: We no longer manage paid_amount or status here. 
+            // The purchase is purely "Debt" added to the system.
 
             let purchaseId = id
-            let currentPaidInDb = 0
 
             if (isEditing) {
-                // 1. Insert new payment if any
-                if (newAbono !== 0) {
-                    const { error: payError } = await supabase.from('purchase_payments').insert({
-                        supplier_id: supplierId || null,
-                        purchase_id: id,
-                        amount: newAbono,
-                        payment_date: new Date().toISOString().split('T')[0],
-                        payment_method: 'efectivo',
-                        notes: `Abono registrado en edición de factura`,
-                        created_by: user?.id,
-                    })
-                    if (payError) throw payError
-                }
-
-
-                // 2. RE-CALCULATE strictly from history sum (Source of Truth)
-                const { data: historyData } = await supabase
-                    .from('purchase_payments')
-                    .select('amount')
-                    .eq('purchase_id', id)
-
-                const verifiedPaidAmount = (historyData || []).reduce((acc: number, p: any) => acc + (p.amount || 0), 0)
-                const verifiedStatus = verifiedPaidAmount >= total ? 'pagada' : 'pendiente'
-
-                // 3. Update purchase header with verified sum
+                // UPDATE
                 const { error: updateError } = await supabase
                     .from('purchases')
                     .update({
@@ -282,9 +264,8 @@ export default function PurchaseFormPage() {
                         invoice_number: finalInvoiceNumber,
                         purchase_date: purchaseDate,
                         total_amount: total,
-                        paid_amount: verifiedPaidAmount,
-                        is_credit: isCredit,
-                        status: verifiedStatus,
+                        // paid_amount & status are DEPRECATED for logic, but we can leave them if schema requires
+                        // but ideally we should ignore them or set defaults.
                         notes: notes || null,
                         updated_at: new Date().toISOString(),
                     })
@@ -292,8 +273,7 @@ export default function PurchaseFormPage() {
 
                 if (updateError) throw updateError
 
-                // 4. Manage items and stock (RECORDING ONLY DIFFS)
-                // First, identify removed items
+                // Manage Items and Stock (Diffing)
                 for (const oldItem of originalItems) {
                     const stillExists = items.find(item => item.product_variant_id === oldItem.product_variant_id)
                     if (!stillExists) {
@@ -301,21 +281,20 @@ export default function PurchaseFormPage() {
                         const { data: v } = await supabase.from('product_variants').select('stock').eq('id', oldItem.product_variant_id).single()
                         if (v) {
                             await supabase.from('product_variants').update({ stock: Math.max(0, v.stock - oldItem.quantity) }).eq('id', oldItem.product_variant_id)
-                            // Record removal movement
+
                             await supabase.from('inventory_movements').insert({
                                 product_variant_id: oldItem.product_variant_id,
                                 movement_type: 'ajuste',
                                 quantity: -oldItem.quantity,
                                 reference_id: id,
                                 reference_type: 'purchase',
-                                notes: 'Item eliminado en edición de compra',
+                                notes: 'Item eliminado en edición',
                                 created_by: user?.id,
                             })
                         }
                     }
                 }
 
-                // Process updated or new items
                 for (const item of items) {
                     const oldItem = originalItems.find(oi => oi.product_variant_id === item.product_variant_id)
                     const diffQty = item.quantity - (oldItem?.quantity || 0)
@@ -328,25 +307,24 @@ export default function PurchaseFormPage() {
                                 updated_at: new Date().toISOString()
                             }).eq('id', item.product_variant_id)
 
-                            // Record only the difference
                             await supabase.from('inventory_movements').insert({
                                 product_variant_id: item.product_variant_id,
                                 movement_type: diffQty > 0 ? 'compra' : 'ajuste',
                                 quantity: diffQty,
                                 reference_id: id,
                                 reference_type: 'purchase',
-                                notes: oldItem ? `Ajuste cantidad en edición (Dif: ${diffQty > 0 ? '+' : ''}${diffQty})` : 'Nuevo item agregado en edición',
+                                notes: oldItem ? `Ajuste en edición` : 'Nuevo item en edición',
                                 created_by: user?.id,
                             })
                         }
                     }
                 }
 
-                // Delete and re-insert items for the purchase structure (cascade delete not used here to be safer with records)
+                // Delete and re-insert items
                 await supabase.from('purchase_items').delete().eq('purchase_id', id)
 
             } else {
-                // Create purchase
+                // CREATE
                 const { data: purchase, error: purchaseError } = await supabase
                     .from('purchases')
                     .insert({
@@ -354,9 +332,9 @@ export default function PurchaseFormPage() {
                         invoice_number: finalInvoiceNumber,
                         purchase_date: purchaseDate,
                         total_amount: total,
-                        paid_amount: paidAmount,
-                        is_credit: isCredit,
-                        status: finalStatus,
+                        paid_amount: 0, // Starts with 0 paid
+                        status: 'pendiente', // Always pending initially in legacy terms
+                        is_credit: true, // Always treating as credit/debt
                         notes: notes || null,
                         created_by: user?.id,
                     })
@@ -365,18 +343,6 @@ export default function PurchaseFormPage() {
 
                 if (purchaseError) throw purchaseError
                 purchaseId = purchase.id
-
-                // Record initial payment ONLY for new purchases
-                if (paidAmount > 0) {
-                    await supabase.from('purchase_payments').insert({
-                        purchase_id: purchaseId,
-                        amount: paidAmount,
-                        payment_date: purchaseDate,
-                        payment_method: 'efectivo',
-                        notes: isCredit ? 'Abono inicial' : 'Pago total al contado',
-                        created_by: user?.id
-                    })
-                }
 
                 // Stock for NEW items
                 for (const item of items) {
@@ -397,7 +363,7 @@ export default function PurchaseFormPage() {
                 }
             }
 
-            // Create new/updated items records (the structure link)
+            // Insert Items
             const purchaseItems = items.map((item) => ({
                 purchase_id: purchaseId,
                 product_variant_id: item.product_variant_id,
@@ -416,11 +382,13 @@ export default function PurchaseFormPage() {
             queryClient.invalidateQueries({ queryKey: ['purchases'] })
             queryClient.invalidateQueries({ queryKey: ['suppliers'] })
             queryClient.invalidateQueries({ queryKey: ['products'] })
-            queryClient.invalidateQueries({ queryKey: ['pending-purchases'] })
+            queryClient.invalidateQueries({ queryKey: ['supplier-purchases-all'] })
+            queryClient.invalidateQueries({ queryKey: ['supplier-payments-all'] })
             navigate('/purchases')
         },
-        onError: (err: Error) => {
-            setError(err.message)
+        onError: (err: any) => {
+            console.error('Purchase Save Error:', err)
+            setError(`${err.message} ${err.cause ? `(Cause: ${err.cause})` : ''} - Revisa tu conexión a internet o el estado de Supabase.`)
         },
     })
 
@@ -443,10 +411,10 @@ export default function PurchaseFormPage() {
                     </button>
                     <div>
                         <h1 className="text-2xl font-bold text-gray-800">
-                            {isEditing ? 'Editar Compra' : 'Nueva Compra'}
+                            {isEditing ? 'Editar Compra' : 'Nueva Factura de Compra'}
                         </h1>
                         <p className="text-gray-500">
-                            {isEditing ? 'Modifica los datos de la factura' : 'Registra una factura de compra y actualiza el inventario'}
+                            {isEditing ? 'Modifica la deuda con el proveedor' : 'Registra la factura para aumentar la deuda'}
                         </p>
                     </div>
                 </div>
@@ -458,7 +426,7 @@ export default function PurchaseFormPage() {
                         className="btn-secondary text-red-600 hover:bg-red-50 border-red-100 flex items-center gap-2"
                     >
                         <Trash2 size={18} />
-                        Eliminar Compra
+                        Eliminar
                     </button>
                 )}
             </div>
@@ -466,7 +434,7 @@ export default function PurchaseFormPage() {
             {isLoadingPurchase && (
                 <div className="card text-center py-12">
                     <div className="spinner mx-auto"></div>
-                    <p className="text-gray-500 mt-4">Cargando datos de la compra...</p>
+                    <p className="text-gray-500 mt-4">Cargando datos...</p>
                 </div>
             )}
 
@@ -492,6 +460,7 @@ export default function PurchaseFormPage() {
                                 value={supplierId}
                                 onChange={(e) => setSupplierId(e.target.value)}
                                 className="form-select"
+                                required
                             >
                                 <option value="">Seleccionar proveedor...</option>
                                 {suppliers.map((s) => (
@@ -510,56 +479,22 @@ export default function PurchaseFormPage() {
                             />
                         </div>
                         <div className="form-group">
-                            <label className="form-label">Fecha de Compra</label>
+                            <label className="form-label">Fecha de Emisión</label>
                             <input
                                 type="date"
                                 value={purchaseDate}
                                 onChange={(e) => setPurchaseDate(e.target.value)}
                                 className="form-input"
+                                required
                             />
                         </div>
-                        <div className="form-group">
-                            <label className="form-label">Tipo de Pago</label>
-                            <div className="flex gap-4 mt-2">
-                                <label className="flex items-center gap-2 cursor-pointer">
-                                    <input
-                                        type="radio"
-                                        checked={!isCredit}
-                                        onChange={() => setIsCredit(false)}
-                                        className="w-4 h-4 text-primary-600"
-                                    />
-                                    <span className="text-sm font-medium">Contado</span>
-                                </label>
-                                <label className="flex items-center gap-2 cursor-pointer">
-                                    <input
-                                        type="radio"
-                                        checked={isCredit}
-                                        onChange={() => setIsCredit(true)}
-                                        className="w-4 h-4 text-primary-600"
-                                    />
-                                    <span className="text-sm font-medium">Crédito</span>
-                                </label>
-                            </div>
-                        </div>
 
-                        <div className="space-y-4 pt-4 border-t border-amber-100">
-                            <div className="max-w-md mx-auto">
-                                <label className="form-label text-primary-800 font-black uppercase text-[10px] tracking-widest text-center">Abono Realizado Hoy $</label>
-                                <input
-                                    type="number"
-                                    value={newAbono}
-                                    onChange={(e) => {
-                                        const val = Math.abs(Number(e.target.value))
-                                        setNewAbono(val)
-                                    }}
-                                    className="form-input border-primary-300 bg-primary-50/30 ring-2 ring-primary-50 text-center text-2xl font-black text-primary-700 h-14"
-                                    placeholder="0"
-                                    min="0"
-                                    step="any"
-                                />
-                                <p className="text-[10px] text-primary-600 mt-2 text-center font-bold italic leading-tight">
-                                    Este monto se registrará como un abono a tu cuenta con el proveedor.
-                                </p>
+                        {/* DEBT INFO - Visual only */}
+                        <div className="form-group">
+                            <label className="form-label">Estado</label>
+                            <div className="p-3 bg-amber-50 rounded-xl border border-amber-100 text-amber-800 text-sm font-medium flex items-center gap-2">
+                                <AlertTriangle size={16} />
+                                Se registrará como deuda pendiente
                             </div>
                         </div>
                     </div>
@@ -574,6 +509,7 @@ export default function PurchaseFormPage() {
                         />
                     </div>
                 </div>
+
 
                 {/* Items card */}
                 <div className="card">

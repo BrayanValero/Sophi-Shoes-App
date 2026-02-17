@@ -15,6 +15,7 @@ import {
     BarChart,
     Truck
 } from 'lucide-react'
+import ConnectivityTester from '../ConnectivityTester'
 
 
 
@@ -162,6 +163,7 @@ export default function MainLayout() {
                     </div>
                 </main>
             </div>
+            <ConnectivityTester />
         </div>
     )
 }

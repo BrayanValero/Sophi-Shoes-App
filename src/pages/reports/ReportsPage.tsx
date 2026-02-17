@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { supabase, isSupabaseConfigured } from '../../lib/supabase'
-import { TrendingUp, Package, AlertTriangle, Check, FileDown, ArrowDownRight, ArrowUpRight, Calendar, DollarSign } from 'lucide-react'
+import { supabase, isSupabaseConfigured, isMockMode } from '../../lib/supabase'
+import { TrendingUp, Package, AlertTriangle, FileDown, ArrowDownRight, ArrowUpRight, Calendar, DollarSign, Info } from 'lucide-react'
 import { exportToCSV } from '../../utils/exportUtils'
 
 type ReportRange = 'week' | 'month' | 'lastMonth' | 'custom'
@@ -69,7 +69,14 @@ export default function ReportsPage() {
                 .lte('purchase_date', rangeEnd)
                 .order('purchase_date')
 
-            // 3. Fetch Sale Items for top products
+            // 3. Fetch Expenses
+            const { data: expenses } = await supabase
+                .from('expenses')
+                .select('*')
+                .gte('expense_date', rangeStart)
+                .lte('expense_date', rangeEnd)
+
+            // 4. Fetch Sale Items for top products and COGS
             const { data: items } = await supabase
                 .from('sale_items')
                 .select(`
@@ -77,20 +84,32 @@ export default function ReportsPage() {
                     subtotal,
                     product_variant:product_variants(
                         sku,
+                        cost,
                         product:products(name)
                     )
                 `)
                 .gte('created_at', rangeStart)
                 .lte('created_at', rangeEnd)
 
-            // 4. Fetch Low Stock (Current state, not interval based)
-            const { data: variants } = await supabase
+            // 5. Fetch ALL Product Variants for Inventory Valuation (Only active products)
+            const { data: allVariants } = await supabase
                 .from('product_variants')
-                .select('stock, min_stock, product:products(name)')
+                .select('stock, cost, min_stock, product:products(name, is_active)')
 
-            const lowStock = variants?.filter((v: any) => v.stock <= (v.min_stock || 5)) || []
+            const activeVariants = allVariants?.filter((v: any) => v.product?.is_active !== false) || []
+            const inventoryValue = activeVariants.reduce((sum: number, v: any) => sum + ((Number(v.stock) || 0) * (Number(v.cost) || 0)), 0) || 0
+            const lowStock = activeVariants.filter((v: any) => (Number(v.stock) || 0) <= (Number(v.min_stock) || 5))
 
             // --- Aggregations ---
+
+            const totalSales = sales?.reduce((sum: number, s: any) => sum + s.total_amount, 0) || 0
+            const totalPurchases = purchases?.reduce((sum: number, p: any) => sum + p.total_amount, 0) || 0
+            const totalExpenses = expenses?.reduce((sum: number, e: any) => sum + e.amount, 0) || 0
+
+            // Calculate COGS (Cost of Goods Sold)
+            const cogs = items?.reduce((sum: number, i: any) => sum + (i.quantity * (i.product_variant?.cost || 0)), 0) || 0
+            const grossProfit = totalSales - cogs
+            const netProfit = grossProfit - totalExpenses
 
             // Sales by Day
             const salesByDay: Record<string, number> = {}
@@ -112,12 +131,23 @@ export default function ReportsPage() {
             })
 
             const topProducts = Object.entries(productStats)
-                .map(([name, stats]) => ({ name, ...stats }))
+                .map(([name, stats]: [string, any]) => ({ name, ...stats }))
                 .sort((a, b) => b.qty - a.qty)
-                .slice(0, 10)
+                .slice(0, 5)
 
-            const totalSales = sales?.reduce((sum: number, s: any) => sum + s.total_amount, 0) || 0
-            const totalPurchases = purchases?.reduce((sum: number, p: any) => sum + p.total_amount, 0) || 0
+            // Top Customers
+            const customerStats: Record<string, { count: number, total: number }> = {}
+            sales?.forEach((s: any) => {
+                const name = s.customer?.full_name || 'Consumidor Final'
+                if (!customerStats[name]) customerStats[name] = { count: 0, total: 0 }
+                customerStats[name].count++
+                customerStats[name].total += s.total_amount
+            })
+            const topCustomers = Object.entries(customerStats)
+                .map(([name, stats]: [string, any]) => ({ name, ...stats }))
+                .sort((a, b) => b.total - a.total)
+                .slice(0, 5)
+
             const recentTransactions = [...(sales || []), ...(purchases || [])]
                 .sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime())
                 .slice(0, 5)
@@ -125,12 +155,18 @@ export default function ReportsPage() {
             return {
                 sales,
                 purchases,
+                expenses,
                 salesByDay,
                 topProducts,
+                topCustomers,
                 lowStock,
                 totalSales,
                 totalPurchases,
-                netProfit: totalSales - totalPurchases,
+                totalExpenses,
+                cogs,
+                grossProfit,
+                netProfit,
+                inventoryValue,
                 recentTransactions
             }
         }
@@ -164,16 +200,7 @@ export default function ReportsPage() {
         exportToCSV(data, `reporte_compras_${startDate}_a_${endDate}`)
     }
 
-    const handleExportProducts = () => {
-        if (!reportData?.topProducts?.length) return
-        const data = reportData.topProducts.map(p => ({
-            'Producto': p.name,
-            'SKU': p.sku,
-            'Cant. Vendida': p.qty,
-            'Ventas Generadas': p.revenue
-        }))
-        exportToCSV(data, `reporte_productos_${startDate}_a_${endDate}`)
-    }
+
 
     if (isLoading || !reportData) {
         return <div className="p-12 text-center text-gray-400 flex flex-col items-center gap-4">
@@ -232,9 +259,17 @@ export default function ReportsPage() {
 
                     <div className="flex gap-2">
                         <button
+                            onClick={() => window.print()}
+                            className="p-2 bg-primary-600 text-white border border-primary-700 rounded-lg hover:bg-primary-700 transition-all flex items-center gap-2 text-sm font-bold shadow-lg shadow-primary-900/20"
+                            title="Exportar PDF"
+                        >
+                            <FileDown size={18} />
+                            PDF
+                        </button>
+                        <button
                             onClick={handleExportSales}
                             className="p-2 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 text-gray-600 transition-all flex items-center gap-2 text-sm font-bold"
-                            title="Exportar Ventas"
+                            title="Exportar Ventas CSV"
                         >
                             <FileDown size={18} className="text-green-600" />
                             Ventas
@@ -242,7 +277,7 @@ export default function ReportsPage() {
                         <button
                             onClick={handleExportPurchases}
                             className="p-2 bg-white border border-gray-200 rounded-lg hover:bg-gray-50 text-gray-600 transition-all flex items-center gap-2 text-sm font-bold"
-                            title="Exportar Compras"
+                            title="Exportar Compras CSV"
                         >
                             <FileDown size={18} className="text-orange-600" />
                             Compras
@@ -252,14 +287,14 @@ export default function ReportsPage() {
             </div>
 
             {/* Main Stats Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
+            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4 print:grid-cols-2">
                 <div className="card border-l-4 border-l-green-500 py-6">
                     <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 bg-green-100 rounded-2xl flex items-center justify-center text-green-600">
+                        <div className="w-12 h-12 bg-green-100 rounded-2xl flex items-center justify-center text-green-600 print:hidden">
                             <ArrowUpRight size={24} />
                         </div>
                         <div>
-                            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">Ingresos</p>
+                            <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Ingresos Totales</p>
                             <p className="text-2xl font-black text-gray-800">${reportData.totalSales.toLocaleString()}</p>
                         </div>
                     </div>
@@ -267,23 +302,23 @@ export default function ReportsPage() {
 
                 <div className="card border-l-4 border-l-orange-500 py-6">
                     <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 bg-orange-100 rounded-2xl flex items-center justify-center text-orange-600">
-                            <ArrowDownRight size={24} />
+                        <div className="w-12 h-12 bg-orange-100 rounded-2xl flex items-center justify-center text-orange-600 print:hidden">
+                            <Package size={24} />
                         </div>
                         <div>
-                            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">Egresos (Compras)</p>
-                            <p className="text-2xl font-black text-gray-800">${reportData.totalPurchases.toLocaleString()}</p>
+                            <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Costo de Ventas (COGS)</p>
+                            <p className="text-2xl font-black text-gray-800">${reportData.cogs.toLocaleString()}</p>
                         </div>
                     </div>
                 </div>
 
                 <div className="card border-l-4 border-l-blue-600 py-6 bg-blue-50/30">
                     <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 bg-blue-600 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-blue-200">
+                        <div className="w-12 h-12 bg-blue-600 rounded-2xl flex items-center justify-center text-white shadow-lg shadow-blue-200 print:hidden">
                             <DollarSign size={24} />
                         </div>
                         <div>
-                            <p className="text-xs font-bold text-blue-600 uppercase tracking-widest">Utilidad Estimada</p>
+                            <p className="text-[10px] font-black text-blue-600 uppercase tracking-widest">Utilidad Neta</p>
                             <p className={`text-2xl font-black ${reportData.netProfit >= 0 ? 'text-green-700' : 'text-red-700'}`}>
                                 ${reportData.netProfit.toLocaleString()}
                             </p>
@@ -291,28 +326,41 @@ export default function ReportsPage() {
                     </div>
                 </div>
 
-                <div className="card border-l-4 border-l-red-500 py-6">
+                <div className="card border-l-4 border-l-purple-600 py-6">
                     <div className="flex items-center gap-4">
-                        <div className="w-12 h-12 bg-red-100 rounded-2xl flex items-center justify-center text-red-600">
-                            <AlertTriangle size={24} />
+                        <div className="w-12 h-12 bg-purple-100 rounded-2xl flex items-center justify-center text-purple-600 print:hidden">
+                            <TrendingUp size={24} />
                         </div>
                         <div>
-                            <p className="text-xs font-bold text-gray-400 uppercase tracking-widest">Stock Crítico</p>
-                            <p className="text-2xl font-black text-gray-800">{reportData.lowStock.length}</p>
+                            <p className="text-[10px] font-black text-gray-400 uppercase tracking-widest">Valor Inventario</p>
+                            <p className="text-2xl font-black text-gray-800">${reportData.inventoryValue.toLocaleString()}</p>
                         </div>
                     </div>
                 </div>
             </div>
 
+            {/* Hidden Branding for Print */}
+            <div className="hidden print:flex items-center justify-between mb-8 pb-6 border-b-2 border-primary-500">
+                <div>
+                    <img src="/logo-transparent.png" alt="Logo" className="w-24 h-auto mb-2" />
+                    <h1 className="text-3xl font-black text-primary-600">SOPHI SHOES</h1>
+                    <p className="text-xs font-bold text-gray-500 uppercase tracking-widest">Reporte Ejecutivo de Inteligencia de Negocios</p>
+                </div>
+                <div className="text-right">
+                    <p className="text-sm font-bold text-gray-800">Periodo: {startDate} al {endDate}</p>
+                    <p className="text-[10px] text-gray-400">Generado el: {new Date().toLocaleString()}</p>
+                </div>
+            </div>
+
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
                 {/* Sales Activity Chart */}
-                <div className="card lg:col-span-2">
+                <div className="card lg:col-span-2 print:shadow-none print:border">
                     <div className="flex items-center justify-between mb-8">
                         <h3 className="font-bold text-gray-800 flex items-center gap-2">
                             <Calendar size={18} className="text-primary-500" />
                             Fluidez de Ventas Diaria
                         </h3>
-                        <div className="flex items-center gap-2 text-xs text-gray-400">
+                        <div className="flex items-center gap-2 text-xs text-gray-400 print:hidden">
                             <span className="w-3 h-3 bg-primary-500 rounded-full"></span> Ventas
                         </div>
                     </div>
@@ -329,7 +377,7 @@ export default function ReportsPage() {
                                         className="w-full bg-primary-400 rounded-t-lg hover:bg-primary-600 transition-all cursor-crosshair relative shadow-sm"
                                         style={{ height: `${(amount / maxSale) * 100}%` }}
                                     >
-                                        <div className="absolute -top-10 left-1/2 -translate-x-1/2 bg-gray-900 text-white text-[10px] font-bold px-3 py-1.5 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity z-10 shadow-xl pointer-events-none">
+                                        <div className="absolute -top-10 left-1/2 -translate-x-1/2 bg-gray-900 text-white text-[10px] font-bold px-3 py-1.5 rounded-lg opacity-0 group-hover:opacity-100 transition-opacity z-10 shadow-xl pointer-events-none print:opacity-100 print:-top-8">
                                             ${amount.toLocaleString()}
                                         </div>
                                     </div>
@@ -341,19 +389,16 @@ export default function ReportsPage() {
                 </div>
 
                 {/* Top Selling Products Detail */}
-                <div className="card">
+                <div className="card print:shadow-none print:border">
                     <div className="flex items-center justify-between mb-6">
-                        <h3 className="font-bold text-gray-800 flex items-center gap-2">
-                            <Package size={18} className="text-orange-500" />
-                            Top Productos
+                        <h3 className="font-bold text-gray-800 flex items-center gap-2 text-orange-600 uppercase tracking-tighter text-sm">
+                            <Package size={18} />
+                            Productos Estrella
                         </h3>
-                        <button onClick={handleExportProducts} className="text-primary-600 hover:text-primary-700 text-xs font-bold flex items-center gap-1">
-                            Ver reporte <FileDown size={14} />
-                        </button>
                     </div>
                     <div className="space-y-4">
                         {reportData.topProducts.map((p, index) => (
-                            <div key={p.name} className="flex flex-col gap-1.5 bg-gray-50/50 p-3 rounded-xl border border-gray-100/50">
+                            <div key={p.name} className="flex flex-col gap-1.5 bg-gray-50/50 p-3 rounded-xl border border-gray-100/50 print:bg-white print:border-gray-200">
                                 <div className="flex items-center justify-between">
                                     <div className="flex items-center gap-3 min-w-0">
                                         <span className={`w-6 h-6 rounded-lg flex items-center justify-center text-[10px] font-black ${index === 0 ? 'bg-yellow-400 text-black shadow-md' :
@@ -366,95 +411,131 @@ export default function ReportsPage() {
                                     </div>
                                     <span className="font-black text-gray-800 text-xs">{p.qty} un.</span>
                                 </div>
-                                <div className="w-full bg-gray-200 h-1.5 rounded-full overflow-hidden">
+                                <div className="w-full bg-gray-200 h-1.5 rounded-full overflow-hidden print:hidden">
                                     <div
                                         className={`h-full transition-all duration-1000 ${index === 0 ? 'bg-yellow-400' : 'bg-primary-500'}`}
                                         style={{ width: `${(p.qty / reportData.topProducts[0].qty) * 100}%` }}
                                     ></div>
                                 </div>
                                 <div className="flex justify-between text-[10px] font-bold text-gray-400 uppercase tracking-tighter">
-                                    <span>Revenue Total</span>
+                                    <span>Venta Generada</span>
                                     <span className="text-green-600">${p.revenue.toLocaleString()}</span>
                                 </div>
                             </div>
                         ))}
-                        {reportData.topProducts.length === 0 && (
-                            <div className="text-center py-10 opacity-30 italic text-sm">Escasez de información</div>
-                        )}
+                    </div>
+                </div>
+
+                {/* Top Customers */}
+                <div className="card print:shadow-none print:border">
+                    <h3 className="font-bold text-gray-800 mb-6 flex items-center gap-2 text-blue-600 uppercase tracking-tighter text-sm">
+                        <TrendingUp size={18} />
+                        Clientes Top
+                    </h3>
+                    <div className="space-y-3">
+                        {reportData.topCustomers.map((c, i) => (
+                            <div key={i} className="flex items-center justify-between p-3 bg-blue-50/30 border border-blue-100 rounded-xl print:bg-white">
+                                <div className="flex items-center gap-3">
+                                    <div className="w-8 h-8 rounded-full bg-blue-600 flex items-center justify-center text-white text-[10px] font-black">
+                                        {i + 1}
+                                    </div>
+                                    <p className="font-bold text-gray-700 text-xs truncate max-w-[120px]">{c.name}</p>
+                                </div>
+                                <div className="text-right">
+                                    <p className="font-black text-gray-800 text-xs">${c.total.toLocaleString()}</p>
+                                    <p className="text-[10px] text-blue-500 font-bold uppercase">{c.count} compras</p>
+                                </div>
+                            </div>
+                        ))}
                     </div>
                 </div>
 
                 {/* Recent Activity List */}
-                <div className="card lg:col-span-2">
-                    <h3 className="font-bold text-gray-800 mb-6 flex items-center gap-2">
-                        <TrendingUp size={18} className="text-blue-500" />
-                        Transacciones Recientes
+                <div className="card lg:col-span-2 print:shadow-none print:border">
+                    <h3 className="font-bold text-gray-800 mb-6 flex items-center gap-2 uppercase tracking-tighter text-sm">
+                        <TrendingUp size={18} className="text-primary-500" />
+                        Historial Reciente
                     </h3>
                     <div className="space-y-2">
                         {reportData.recentTransactions.map((t: any) => {
                             const isSale = !!t.sale_date
                             return (
-                                <div key={t.id} className="flex items-center justify-between p-3 bg-white border border-gray-100 rounded-xl hover:bg-gray-50 transition-colors">
+                                <div key={t.id} className="flex items-center justify-between p-3 bg-white border border-gray-100 rounded-xl print:border-gray-200">
                                     <div className="flex items-center gap-4">
-                                        <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${isSale ? 'bg-green-100 text-green-600' : 'bg-orange-100 text-orange-600'}`}>
-                                            {isSale ? <ArrowUpRight size={20} /> : <ArrowDownRight size={20} />}
+                                        <div className={`w-8 h-8 rounded-lg flex items-center justify-center print:hidden ${isSale ? 'bg-green-100 text-green-600' : 'bg-orange-100 text-orange-600'}`}>
+                                            {isSale ? <ArrowUpRight size={16} /> : <ArrowDownRight size={16} />}
                                         </div>
                                         <div>
-                                            <p className="font-bold text-gray-800 text-sm">
+                                            <p className="font-bold text-gray-800 text-xs">
                                                 {isSale ? (t.customer?.full_name || 'Venta Local') : (t.supplier?.name || 'Compra Stock')}
                                             </p>
-                                            <p className="text-[10px] text-gray-400 font-bold uppercase">
+                                            <p className="text-[9px] text-gray-400 font-bold uppercase">
                                                 {new Date(isSale ? t.sale_date : t.purchase_date).toLocaleDateString()} • {t.payment_method || t.status}
                                             </p>
                                         </div>
                                     </div>
                                     <div className="text-right">
-                                        <p className={`font-black text-sm ${isSale ? 'text-green-600' : 'text-orange-600'}`}>
+                                        <p className={`font-black text-xs ${isSale ? 'text-green-600' : 'text-orange-600'}`}>
                                             {isSale ? '+' : '-'}${t.total_amount.toLocaleString()}
                                         </p>
-                                        <p className="text-[10px] font-mono text-gray-300">ID: {t.id.slice(0, 8)}</p>
                                     </div>
                                 </div>
                             )
                         })}
-                        {reportData.recentTransactions.length === 0 && (
-                            <p className="text-center py-6 text-gray-400 italic">No hay historial reciente en este rango</p>
-                        )}
                     </div>
                 </div>
 
                 {/* Low Stock (Keeping the original but updated style) */}
-                <div className="card">
-                    <h3 className="font-bold text-gray-800 mb-6 flex items-center gap-2 text-red-600">
+                <div className="card print:shadow-none print:border">
+                    <h3 className="font-bold text-gray-800 mb-6 flex items-center gap-2 text-red-600 uppercase tracking-tighter text-sm">
                         <AlertTriangle size={18} />
-                        Alertas Críticas ({reportData.lowStock.length})
+                        Stock en Riesgo ({reportData.lowStock.length})
                     </h3>
                     <div className="space-y-3">
-                        {reportData.lowStock.slice(0, 4).map((v: any, i: number) => (
-                            <div key={i} className="p-3 border border-red-100 bg-red-50/50 rounded-xl flex justify-between items-center group hover:bg-red-50 transition-colors">
+                        {reportData.lowStock.slice(0, 5).map((v: any, i: number) => (
+                            <div key={i} className="p-3 border border-red-100 bg-red-50/50 rounded-xl flex justify-between items-center print:bg-white print:border-gray-200">
                                 <div className="min-w-0">
-                                    <p className="font-bold text-gray-800 text-xs truncate" title={v.product?.name}>{v.product?.name}</p>
-                                    <p className="text-[10px] font-bold text-red-400 uppercase">Mínimo requerido: {v.min_stock || 5}</p>
+                                    <p className="font-bold text-gray-800 text-[11px] truncate" title={v.product?.name}>{v.product?.name}</p>
+                                    <p className="text-[9px] font-bold text-red-400 uppercase">Alertar en: {v.min_stock || 5}</p>
                                 </div>
-                                <div className="bg-white w-8 h-8 rounded-lg flex items-center justify-center text-red-600 font-black border border-red-100 shadow-sm text-xs">
+                                <div className="bg-white w-7 h-7 rounded-lg flex items-center justify-center text-red-600 font-black border border-red-100 shadow-sm text-[11px]">
                                     {v.stock}
                                 </div>
                             </div>
                         ))}
-                        {reportData.lowStock.length > 4 && (
-                            <p className="text-center text-[10px] font-bold text-gray-400 tracking-tighter">Y {reportData.lowStock.length - 4} variantes más en riesgo...</p>
-                        )}
-                        {reportData.lowStock.length === 0 && (
-                            <div className="bg-green-50 p-6 rounded-2xl flex flex-col items-center gap-2 border border-green-100">
-                                <div className="w-10 h-10 bg-green-500 rounded-full flex items-center justify-center text-white shadow-lg">
-                                    <Check size={24} />
-                                </div>
-                                <p className="font-bold text-green-700 text-sm">Sin Riesgos de Quiebre</p>
-                            </div>
-                        )}
                     </div>
                 </div>
             </div>
+
+            <style>
+                {`
+                    @media print {
+                        @page {
+                            margin: 15mm;
+                            size: portrait;
+                        }
+                        body {
+                            background: white;
+                            color: black;
+                            -webkit-print-color-adjust: exact;
+                        }
+                        nav, aside, button, header, .print\\:hidden {
+                            display: none !important;
+                        }
+                        .card {
+                            box-shadow: none !important;
+                            border: 1px solid #eee !important;
+                            break-inside: avoid;
+                        }
+                        main {
+                            margin: 0 !important;
+                            padding: 0 !important;
+                            width: 100% !important;
+                        }
+                    }
+                `}
+            </style>
         </div>
     )
 }
+

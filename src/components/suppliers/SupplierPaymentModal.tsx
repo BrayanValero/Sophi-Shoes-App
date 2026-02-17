@@ -24,6 +24,7 @@ export default function SupplierPaymentModal({ supplier, totalDebt, onClose }: S
         mutationFn: async () => {
             if (!isSupabaseConfigured()) throw new Error('Supabase no configurado')
             if (amount <= 0) throw new Error('El monto debe ser mayor a 0')
+            if (amount > totalDebt + 0.01) throw new Error(`El abono ($${amount.toLocaleString()}) no puede ser mayor a la deuda pendiente ($${totalDebt.toLocaleString()})`)
 
             // 1. Insert ONE Global Payment Record (linked to supplier)
             // This decouples the payment from specific purchases at the database level
@@ -41,12 +42,13 @@ export default function SupplierPaymentModal({ supplier, totalDebt, onClose }: S
 
             // 2. Background Sync: Distribute paid_amount to purchases (FIFO)
             // This maintains legacy compatibility where each purchase has a paid_amount
-            const { data: pendingPurchases } = await supabase
+            const { data: allPurchases } = await supabase
                 .from('purchases')
                 .select('*')
                 .eq('supplier_id', supplier.id)
-                .lt('paid_amount', supabase.raw('total_amount'))
                 .order('purchase_date', { ascending: true })
+
+            const pendingPurchases = (allPurchases || []).filter((p: any) => (p.paid_amount || 0) < p.total_amount)
 
             let remainingToDistribute = amount
 

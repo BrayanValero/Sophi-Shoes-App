@@ -3,13 +3,20 @@ import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
 import { Supplier } from '../../types/database'
-import { Plus, Edit, Search, Building2, Phone, Mail, DollarSign } from 'lucide-react'
+import { Search, Plus, Phone, Mail, Edit, Building2, Users, Wallet, MapPin } from 'lucide-react'
 import SupplierDebtsModal from '../../components/suppliers/SupplierDebtsModal'
+import SupplierFormModal from '../../components/suppliers/SupplierFormModal'
 
 export default function SuppliersPage() {
     const [searchTerm, setSearchTerm] = useState('')
-    const [selectedSupplierForDebts, setSelectedSupplierForDebts] = useState<Supplier | null>(null)
+    const [selectedSupplierForDebt, setSelectedSupplierForDebt] = useState<Supplier | null>(null)
+    const [isModalOpen, setIsModalOpen] = useState(false)
+    const [editingSupplier, setEditingSupplier] = useState<Supplier | undefined>(undefined)
     const queryClient = useQueryClient()
+
+    const handleManageDebt = (supplier: Supplier) => {
+        setSelectedSupplierForDebt(supplier)
+    }
 
     // Fetch suppliers
     const { data: suppliers = [], isLoading } = useQuery({
@@ -63,39 +70,66 @@ export default function SuppliersPage() {
 
     return (
         <div className="space-y-6">
-            {/* Header */}
-            <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-4">
+            <div className="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4">
                 <div>
                     <h1 className="text-2xl font-bold text-gray-800">Proveedores</h1>
-                    <p className="text-gray-500">Gestiona los fabricantes y proveedores de calzado</p>
+                    <p className="text-gray-500">Gestiona tus proveedores y sus estados de cuenta</p>
                 </div>
-                <Link to="/suppliers/new" className="btn-primary flex items-center gap-2 w-fit">
+                <button
+                    onClick={() => {
+                        setEditingSupplier(undefined)
+                        setIsModalOpen(true)
+                    }}
+                    className="btn-primary flex items-center gap-2"
+                >
                     <Plus size={20} />
                     Nuevo Proveedor
-                </Link>
+                </button>
+            </div>
+
+            {/* Stats Cards */}
+            <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+                <div className="card flex items-center gap-4">
+                    <div className="w-12 h-12 bg-blue-100 rounded-full flex items-center justify-center text-blue-600">
+                        <Users size={24} />
+                    </div>
+                    <div>
+                        <p className="text-sm text-gray-500">Total Proveedores</p>
+                        <p className="text-2xl font-bold text-gray-800">{suppliers.length}</p>
+                    </div>
+                </div>
+                <div className="card flex items-center gap-4">
+                    <div className="w-12 h-12 bg-red-100 rounded-full flex items-center justify-center text-red-600">
+                        <Wallet size={24} />
+                    </div>
+                    <div>
+                        <p className="text-sm text-gray-500">Deuda Total Global</p>
+                        <p className="text-2xl font-bold text-gray-800">
+                            ${suppliers.reduce((sum, s) => sum + (s.total_debt || 0), 0).toLocaleString()}
+                        </p>
+                    </div>
+                </div>
             </div>
 
             {/* Search */}
-            <div className="card">
-                <div className="relative">
-                    <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={20} />
-                    <input
-                        type="text"
-                        placeholder="Buscar por nombre o contacto..."
-                        value={searchTerm}
-                        onChange={(e) => setSearchTerm(e.target.value)}
-                        className="form-input pl-10"
-                    />
-                </div>
+            <div className="relative">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" size={20} />
+                <input
+                    type="text"
+                    placeholder="Buscar proveedor..."
+                    value={searchTerm}
+                    onChange={(e) => setSearchTerm(e.target.value)}
+                    className="form-input pl-10"
+                />
             </div>
 
-            {/* Suppliers list */}
+            {/* Suppliers List */}
             {isLoading ? (
-                <div className="card text-center py-12">
+                <div className="text-center py-12">
                     <div className="spinner mx-auto"></div>
                     <p className="text-gray-500 mt-4">Cargando proveedores...</p>
                 </div>
-            ) : filteredSuppliers.length === 0 ? (
+            ) : filteredSuppliers.length === 0 ? ( // Added check for empty filtered suppliers
                 <div className="card text-center py-12">
                     <Building2 className="mx-auto text-gray-300" size={48} />
                     <h3 className="mt-4 text-lg font-medium text-gray-800">No hay proveedores</h3>
@@ -105,86 +139,84 @@ export default function SuppliersPage() {
                             : 'Comienza agregando tu primer proveedor'}
                     </p>
                     {!searchTerm && (
-                        <Link to="/suppliers/new" className="btn-primary mt-4 inline-flex items-center gap-2">
+                        <button
+                            onClick={() => {
+                                setEditingSupplier(undefined)
+                                setIsModalOpen(true)
+                            }}
+                            className="btn-primary mt-4 inline-flex items-center gap-2"
+                        >
                             <Plus size={20} />
                             Agregar Proveedor
-                        </Link>
+                        </button>
                     )}
                 </div>
             ) : (
-                <div className="grid gap-4">
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
                     {filteredSuppliers.map((supplier) => (
-                        <div
-                            key={supplier.id}
-                            className={`card hover:shadow-md transition-shadow ${!supplier.is_active ? 'opacity-60' : ''
-                                }`}
-                        >
-                            <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                                <div className="flex items-start gap-4">
-                                    <div className="w-12 h-12 bg-primary-100 rounded-xl flex items-center justify-center flex-shrink-0">
-                                        <Building2 className="text-primary-600" size={24} />
-                                    </div>
-                                    <div>
-                                        <div className="flex items-center gap-2">
-                                            <h3 className="font-semibold text-gray-800">{supplier.name}</h3>
-                                            {!supplier.is_active && (
-                                                <span className="badge-warning">Inactivo</span>
-                                            )}
-                                        </div>
-                                        {supplier.contact_name && (
-                                            <p className="text-sm text-gray-600 mt-1">
-                                                Contacto: {supplier.contact_name}
-                                            </p>
-                                        )}
-                                        <div className="flex flex-wrap gap-4 mt-2 text-sm text-gray-500">
-                                            {supplier.phone && (
-                                                <span className="flex items-center gap-1">
-                                                    <Phone size={14} />
-                                                    {supplier.phone}
-                                                </span>
-                                            )}
-                                            {supplier.email && (
-                                                <span className="flex items-center gap-1">
-                                                    <Mail size={14} />
-                                                    {supplier.email}
-                                                </span>
-                                            )}
-                                        </div>
-                                    </div>
+                        <div key={supplier.id} className="card hover:shadow-md transition-shadow">
+                            <div className="flex justify-between items-start mb-4">
+                                <div>
+                                    <h3 className="font-bold text-lg text-gray-800">{supplier.name}</h3>
+                                    {supplier.contact_name && (
+                                        <p className="text-sm text-gray-500">{supplier.contact_name}</p>
+                                    )}
                                 </div>
-                                <div className="flex flex-col items-end gap-1">
-                                    <span className="text-[10px] text-gray-400 font-bold uppercase">Deuda Total</span>
-                                    <span className={`text-lg font-black ${supplier.total_debt > 0 ? 'text-red-600' : 'text-emerald-600'}`}>
+                                <div className={`px-2 py-1 rounded-full text-xs font-medium ${supplier.is_active
+                                    ? 'bg-green-100 text-green-700'
+                                    : 'bg-gray-100 text-gray-700'
+                                    }`}>
+                                    {supplier.is_active ? 'Activo' : 'Inactivo'}
+                                </div>
+                            </div>
+
+                            <div className="space-y-2 mb-4">
+                                {supplier.phone && (
+                                    <div className="flex items-center gap-2 text-sm text-gray-600">
+                                        <Phone size={16} />
+                                        <span>{supplier.phone}</span>
+                                    </div>
+                                )}
+                                {supplier.email && (
+                                    <div className="flex items-center gap-2 text-sm text-gray-600">
+                                        <Mail size={16} />
+                                        <span>{supplier.email}</span>
+                                    </div>
+                                )}
+                                {supplier.address && (
+                                    <div className="flex items-center gap-2 text-sm text-gray-600">
+                                        <MapPin size={16} />
+                                        <span className="line-clamp-1">{supplier.address}</span>
+                                    </div>
+                                )}
+                            </div>
+
+                            <div className="pt-4 border-t space-y-3">
+                                <div className="flex justify-between items-center">
+                                    <span className="text-sm text-gray-500">Deuda Total:</span>
+                                    <span className={`font-bold text-lg ${supplier.total_debt > 0 ? 'text-red-600' : 'text-green-600'}`}>
                                         ${supplier.total_debt.toLocaleString()}
                                     </span>
                                 </div>
-                                <div className="flex items-center gap-2 sm:flex-shrink-0">
+
+                                <div className="grid grid-cols-2 gap-2">
                                     <button
-                                        onClick={() => setSelectedSupplierForDebts(supplier)}
-                                        className={`btn py-2 px-4 flex items-center gap-2 ${supplier.total_debt > 0 ? 'btn-primary bg-emerald-600 hover:bg-emerald-700' : 'btn-secondary text-gray-600'}`}
+                                        onClick={() => handleManageDebt(supplier)}
+                                        className="btn-secondary text-xs flex items-center justify-center gap-1 w-full border-blue-200 bg-blue-50 text-blue-700 hover:bg-blue-100"
                                     >
-                                        <DollarSign size={16} />
-                                        {supplier.total_debt > 0 ? 'Gestionar Deuda' : 'Ver Historial'}
+                                        <Wallet size={14} />
+                                        Gestionar Deuda
                                     </button>
                                     <button
-                                        onClick={() =>
-                                            toggleActiveMutation.mutate({
-                                                id: supplier.id,
-                                                isActive: !supplier.is_active,
-                                            })
-                                        }
-                                        className={`btn text-sm ${supplier.is_active ? 'btn-secondary' : 'btn-success'
-                                            }`}
+                                        onClick={() => {
+                                            setEditingSupplier(supplier)
+                                            setIsModalOpen(true)
+                                        }}
+                                        className="btn-secondary text-xs flex items-center justify-center gap-1 w-full"
                                     >
-                                        {supplier.is_active ? 'Desactivar' : 'Activar'}
-                                    </button>
-                                    <Link
-                                        to={`/suppliers/${supplier.id}`}
-                                        className="btn-secondary flex items-center gap-2"
-                                    >
-                                        <Edit size={16} />
+                                        <Edit size={14} />
                                         Editar
-                                    </Link>
+                                    </button>
                                 </div>
                             </div>
                         </div>
@@ -192,13 +224,22 @@ export default function SuppliersPage() {
                 </div>
             )}
 
-            {selectedSupplierForDebts && (
-                <SupplierDebtsModal
-                    supplier={selectedSupplierForDebts}
-                    onClose={() => {
-                        setSelectedSupplierForDebts(null)
+            {/* Modals */}
+            {isModalOpen && (
+                <SupplierFormModal
+                    supplier={editingSupplier}
+                    onClose={() => setIsModalOpen(false)}
+                    onSuccess={() => {
+                        setIsModalOpen(false)
                         queryClient.invalidateQueries({ queryKey: ['suppliers'] })
                     }}
+                />
+            )}
+
+            {selectedSupplierForDebt && (
+                <SupplierDebtsModal
+                    supplier={selectedSupplierForDebt}
+                    onClose={() => setSelectedSupplierForDebt(null)} // Simplified onClose as per instruction
                 />
             )}
         </div>
