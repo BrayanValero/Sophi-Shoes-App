@@ -1,6 +1,5 @@
 import { useState } from 'react'
-import { Link } from 'react-router-dom'
-import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
 import { Supplier } from '../../types/database'
 import { Search, Plus, Phone, Mail, Edit, Building2, Users, Wallet, MapPin } from 'lucide-react'
@@ -46,20 +45,6 @@ export default function SuppliersPage() {
         },
     })
 
-    // Toggle active status
-    const toggleActiveMutation = useMutation({
-        mutationFn: async ({ id, isActive }: { id: string; isActive: boolean }) => {
-            const { error } = await supabase
-                .from('suppliers')
-                .update({ is_active: isActive, updated_at: new Date().toISOString() })
-                .eq('id', id)
-
-            if (error) throw error
-        },
-        onSuccess: () => {
-            queryClient.invalidateQueries({ queryKey: ['suppliers'] })
-        },
-    })
 
     // Filter suppliers
     const filteredSuppliers = suppliers.filter(

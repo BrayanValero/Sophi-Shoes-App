@@ -4,7 +4,7 @@ import { Link } from 'react-router-dom'
 import { useQuery, useMutation, useQueryClient } from '@tanstack/react-query'
 import { supabase, isSupabaseConfigured } from '../../lib/supabase'
 import { ShippingStatus } from '../../types/database'
-import { Search, ChevronDown, ChevronUp, Printer, Truck, Clock, CheckCircle, XCircle, Plus, FileDown } from 'lucide-react'
+import { Search, ChevronDown, ChevronUp, Printer, Truck, Clock, CheckCircle, XCircle, Plus, FileDown, Smartphone } from 'lucide-react'
 import { exportToCSV } from '../../utils/exportUtils'
 
 
@@ -66,8 +66,9 @@ export default function ShippingPage() {
 
     const getStatusBadge = (status: ShippingStatus) => {
         switch (status) {
-            case 'orden generada': return <span className="px-2 py-1 bg-yellow-100 text-yellow-800 rounded-full text-xs font-medium flex items-center gap-1"><Clock size={12} /> Orden Generada</span>
-            case 'despachado': return <span className="px-2 py-1 bg-blue-100 text-blue-800 rounded-full text-xs font-medium flex items-center gap-1"><Truck size={12} /> Despachado</span>
+            case 'pendiente': return <span className="px-2 py-1 bg-yellow-100 text-yellow-800 rounded-full text-xs font-medium flex items-center gap-1"><Clock size={12} /> Pendiente</span>
+            case 'guia generada': return <span className="px-2 py-1 bg-blue-100 text-blue-800 rounded-full text-xs font-medium flex items-center gap-1"><Smartphone size={12} /> Guía Generada</span>
+            case 'enviado': return <span className="px-2 py-1 bg-purple-100 text-purple-800 rounded-full text-xs font-medium flex items-center gap-1"><Truck size={12} /> Enviado</span>
             case 'recibido': return <span className="px-2 py-1 bg-green-100 text-green-800 rounded-full text-xs font-medium flex items-center gap-1"><CheckCircle size={12} /> Recibido</span>
             case 'devuelto': return <span className="px-2 py-1 bg-red-100 text-red-800 rounded-full text-xs font-medium flex items-center gap-1"><XCircle size={12} /> Devuelto</span>
             default: return status
@@ -205,7 +206,7 @@ export default function ShippingPage() {
                                                     <div className="bg-white p-4 rounded border">
                                                         <h4 className="font-semibold text-sm text-gray-700 mb-4">Actualizar Estado</h4>
                                                         <div className="grid grid-cols-2 gap-2 mb-4">
-                                                            {(['orden generada', 'despachado', 'recibido', 'devuelto'] as ShippingStatus[]).map(status => (
+                                                            {(['pendiente', 'guia generada', 'enviado', 'recibido', 'devuelto'] as ShippingStatus[]).map(status => (
                                                                 <button
                                                                     key={status}
                                                                     onClick={() => updateStatusMutation.mutate({ id: sale.id, status })}
@@ -230,10 +231,10 @@ export default function ShippingPage() {
                                                                     onBlur={(e) => {
                                                                         const newVal = e.target.value;
                                                                         if (newVal !== sale.tracking_number) {
-                                                                            // Auto-transition to 'despachado' if tracking is added and it was 'orden generada'
+                                                                            // Auto-transition to 'guia generada' if tracking is added and it was 'pendiente'
                                                                             let nextStatus = sale.shipping_status;
-                                                                            if (newVal && sale.shipping_status === 'orden generada') {
-                                                                                nextStatus = 'despachado';
+                                                                            if (newVal && sale.shipping_status === 'pendiente') {
+                                                                                nextStatus = 'guia generada';
                                                                             }
                                                                             updateStatusMutation.mutate({ id: sale.id, status: nextStatus, tracking: newVal })
                                                                         }

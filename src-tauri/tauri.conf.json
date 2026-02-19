@@ -1,8 +1,8 @@
 {
   "$schema": "../node_modules/@tauri-apps/cli/config.schema.json",
   "productName": "Sophi Shoes",
-  "version": "0.1.1",
-  "identifier": "com.sophishoes.app",
+  "version": "0.1.2",
+  "identifier": "com.sophishoes.inventory",
   "build": {
     "frontendDist": "../dist",
     "devUrl": "http://localhost:5173",

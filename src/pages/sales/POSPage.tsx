@@ -61,6 +61,14 @@ export default function POSPage() {
         }
     }, [isAdmin, isShippingMode])
 
+    // Sync payment method with shipping type
+    useEffect(() => {
+        if (isShippingMode) {
+            if (shippingType === 'dropi') setPaymentMethod('dropi')
+            if (shippingType === 'contraentrega') setPaymentMethod('contraentrega')
+        }
+    }, [shippingType, isShippingMode])
+
 
 
 
@@ -175,7 +183,7 @@ export default function POSPage() {
                     shipping_type: shippingType,
                     shipping_status: shippingType === 'local'
                         ? 'recibido'
-                        : (trackingNumber ? 'despachado' : 'orden generada'),
+                        : (trackingNumber ? 'guia generada' : 'pendiente'),
                     tracking_number: trackingNumber || null,
                     shipping_cost: shippingCost,
                     // Electronic Fields
@@ -480,10 +488,12 @@ export default function POSPage() {
                 </div>
 
 
-                {/* Shipping Options */}
+                {/* Shipping & Payment Options */}
                 <div className="mb-4">
-                    <label className="text-sm font-medium text-gray-700 mb-2 block">Tipo de Entrega</label>
-                    <div className="grid grid-cols-3 gap-2 mb-2">
+                    <label className="text-sm font-bold text-gray-800 mb-2 block">
+                        {isShippingMode ? 'Tipo de Envío / Pago' : 'Forma de Pago (Local)'}
+                    </label>
+                    <div className="grid grid-cols-2 gap-2 mb-2">
                         {isShippingMode ? (
                             <>
                                 {[
@@ -492,25 +502,46 @@ export default function POSPage() {
                                 ].map(opt => (
                                     <button
                                         key={opt.value}
-                                        onClick={() => setShippingType(opt.value as ShippingType)}
-                                        className={`p-2 rounded-lg border text-sm flex flex-col items-center gap-1 transition-all ${shippingType === opt.value
-                                            ? 'border-blue-500 bg-blue-50 text-blue-700'
-                                            : 'border-gray-200 hover:border-gray-300'
+                                        onClick={() => {
+                                            setShippingType(opt.value as ShippingType)
+                                            setPaymentMethod(opt.value as PaymentMethod)
+                                        }}
+                                        className={`p-3 rounded-xl border-2 text-sm flex flex-col items-center gap-1 transition-all ${shippingType === opt.value
+                                            ? 'border-primary-500 bg-primary-50 text-primary-700 shadow-sm'
+                                            : 'border-gray-100 hover:border-gray-200 text-gray-500'
                                             }`}
                                     >
-                                        {opt.icon}
-                                        <span className="text-xs">{opt.label}</span>
+                                        <div className={`p-2 rounded-lg ${shippingType === opt.value ? 'bg-primary-100' : 'bg-gray-50'}`}>
+                                            {opt.icon}
+                                        </div>
+                                        <span className="font-bold text-xs">{opt.label}</span>
                                     </button>
                                 ))}
                             </>
                         ) : (
-                            <button
-                                onClick={() => setShippingType('local')}
-                                className="p-2 rounded-lg border border-blue-500 bg-blue-50 text-blue-700 text-sm flex flex-col items-center gap-1 col-span-3"
-                            >
-                                <ShoppingBag size={18} />
-                                <span className="text-xs">Local</span>
-                            </button>
+                            <>
+                                {[
+                                    { value: 'efectivo', label: 'Efectivo', icon: <Banknote size={18} /> },
+                                    { value: 'transferencia', label: 'Transferencia', icon: <Smartphone size={18} /> },
+                                ].map(opt => (
+                                    <button
+                                        key={opt.value}
+                                        onClick={() => {
+                                            setShippingType('local')
+                                            setPaymentMethod(opt.value as PaymentMethod)
+                                        }}
+                                        className={`p-3 rounded-xl border-2 text-sm flex flex-col items-center gap-1 transition-all ${paymentMethod === opt.value
+                                            ? 'border-primary-500 bg-primary-50 text-primary-700 shadow-sm'
+                                            : 'border-gray-100 hover:border-gray-200 text-gray-500'
+                                            }`}
+                                    >
+                                        <div className={`p-2 rounded-lg ${paymentMethod === opt.value ? 'bg-primary-100' : 'bg-gray-50'}`}>
+                                            {opt.icon}
+                                        </div>
+                                        <span className="font-bold text-xs">{opt.label}</span>
+                                    </button>
+                                ))}
+                            </>
                         )}
                     </div>
 
@@ -604,33 +635,8 @@ export default function POSPage() {
                     )}
                 </div>
 
-                {/* Payment method */}
-                <div className="mb-4">
-                    <label className="text-sm font-medium text-gray-700 mb-2 block">Forma de Pago</label>
-                    <div className="grid grid-cols-3 gap-2">
-                        {[
-                            { value: 'efectivo', label: 'Efectivo', icon: <Banknote size={18} />, hidden: isShippingMode },
-                            { value: 'transferencia', label: 'Transf.', icon: <Smartphone size={18} />, hidden: isShippingMode },
-                            { value: 'mixto', label: 'Mixto', icon: <Banknote size={18} />, hidden: isShippingMode },
-                            { value: 'dropi', label: 'Dropi', icon: <Package size={18} />, hidden: !isShippingMode },
-                            { value: 'contraentrega', label: 'Contraentr.', icon: <Truck size={18} />, hidden: !isShippingMode },
-                        ].filter(m => !m.hidden).map((method) => (
-                            <button
-                                key={method.value}
-                                type="button"
-                                onClick={() => setPaymentMethod(method.value as PaymentMethod)}
-                                className={`p-2 rounded-lg border text-sm flex flex-col items-center gap-1 transition-all ${paymentMethod === method.value
-                                    ? 'border-primary-500 bg-primary-50 text-primary-700'
-                                    : 'border-gray-200 hover:border-gray-300'
-                                    }`}
-                            >
-                                {method.icon}
-                                {method.label}
-                            </button>
-                        ))}
-                    </div>
-
-                </div>
+                {/* Spacing to replace payment method section */}
+                <div className="h-2"></div>
 
                 {/* Discount */}
                 <div className="mb-4">

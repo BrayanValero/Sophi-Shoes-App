@@ -6,7 +6,6 @@ const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
 const supabaseKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 
 // Flag manual para forzar modo demo si se desea, o automático si faltan keys
-const FORCE_MOCK = false
 const USE_MOCK = false // Forzar modo real
 
 // Función para inicializar el cliente

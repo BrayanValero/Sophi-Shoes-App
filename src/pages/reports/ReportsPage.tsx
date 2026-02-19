@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { useQuery } from '@tanstack/react-query'
-import { supabase, isSupabaseConfigured, isMockMode } from '../../lib/supabase'
-import { TrendingUp, Package, AlertTriangle, FileDown, ArrowDownRight, ArrowUpRight, Calendar, DollarSign, Info } from 'lucide-react'
+import { supabase, isSupabaseConfigured } from '../../lib/supabase'
+import { TrendingUp, Package, AlertTriangle, FileDown, ArrowDownRight, ArrowUpRight, Calendar, DollarSign } from 'lucide-react'
 import { exportToCSV } from '../../utils/exportUtils'
 
 type ReportRange = 'week' | 'month' | 'lastMonth' | 'custom'
